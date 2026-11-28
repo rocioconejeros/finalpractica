@@ -26,17 +26,11 @@ class UserBase(SQLModel):
 
 class User(UserBase, table=True):
     __tablename__ = "users"
-
-    id: int | None = Field(default=None, primary_key=True)
-    # TODO 1: agrega a la TABLA dos campos
-    #   hashed_password: str           → el hash, NUNCA la contraseña en claro
-    #   role: Role = Field(default=Role.USER)
-    # (Borra clase2.db y reinicia después de cambiar la tabla.)
     
-    hashed_password: str
+    id: int | None = Field(default=None, primary_key=True)
+    hashed_password:str
     role: Role = Field(default=Role.USER)
     posts: list["Post"] = Relationship(back_populates="author")
-
 
 
 class UserCreate(UserBase):  # ENTRA al registrarse: tiene password, NO tiene role
@@ -71,9 +65,7 @@ class Post(PostBase, table=True):
     author: User = Relationship(back_populates="posts")
 
 
-class PostCreate(PostBase):
-    # TODO 5: hoy el cliente manda author_id (heredado de la clase 1). ¡Es el agujero!
-    #         Quita este campo: el autor saldrá del token en routers/posts.py.
+class PostCreate(PostBase):    
     pass
 
 
@@ -86,3 +78,17 @@ class PostPublic(PostBase):
     id: int
     author_id: int
     created_at: datetime
+
+
+class PostWithLikes(PostPublic):  # SALE: el post + cuántos likes tiene (se calcula, no se guarda)
+    likes_count: int
+
+
+# ═══════════════ Likes ═══════════════
+class Like(SQLModel, table=True):
+    """Una fila = este usuario le dio like a este post."""
+    __tablename__ = "likes"
+
+    user_id: int = Field(foreign_key="users.id", primary_key=True, ondelete="CASCADE")
+    post_id: int = Field(foreign_key="posts.id", primary_key=True, ondelete="CASCADE")
+    created_at: datetime = Field(default_factory=utcnow)
