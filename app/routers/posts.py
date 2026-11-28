@@ -1,11 +1,15 @@
-from sqlmodel import Session, col, func, select
-from models import Like, Post, PostCreate, PostPublic, PostUpdate, PostWithLikes, User, UserPublic
+from typing import Annotated
 
-# TODO 1 (cont.): cuando tengas la tabla Like, agrégala al import de models de arriba
-#                 (y también `User`, `func` de sqlmodel y `Session` de sqlmodel cuando los pidan).
+from fastapi import APIRouter, HTTPException, Query, status
+from sqlmodel import Session, col, func, select
+
+from dependencies import CurrentUser, SessionDep, get_post_or_404, is_admin, require
+from models import Like, Post, PostCreate, PostPublic, PostUpdate, PostWithLikes, User, UserPublic
 
 router = APIRouter(prefix="/posts", tags=["posts"])
 
+
+# ═══════════════ Lectura de posts CON la cuenta de likes ═══════════════
 def posts_with_likes():
     """SELECT posts.*, COUNT(likes.user_id)
     FROM posts LEFT JOIN likes ON likes.post_id = posts.id
@@ -28,7 +32,7 @@ def get_post_with_likes_or_404(db: Session, post_id: int) -> PostWithLikes:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Post no encontrado")
     return to_post_with_likes(row)
 
-# ═══════════════ Lectura de posts CON la cuenta de likes ═══════════════
+
 @router.get("", response_model=list[PostWithLikes])
 def read_posts(db: SessionDep, offset: int = 0, limit: Annotated[int, Query(le=100)] = 20):
     stmt = posts_with_likes().order_by(col(Post.created_at).desc()).offset(offset).limit(limit)
@@ -39,7 +43,8 @@ def read_posts(db: SessionDep, offset: int = 0, limit: Annotated[int, Query(le=1
 def read_post(post_id: int, db: SessionDep):
     return get_post_with_likes_or_404(db, post_id)
 
-# ═══════════════ CRUD de la clase 2 (sin cambios) ═══════════════
+
+# ═══════════════ CRUD de la clase 2 ═══════════════
 @router.post("", response_model=PostPublic, status_code=201)
 def create_post(data: PostCreate, db: SessionDep, current_user: CurrentUser):
     post = Post(**data.model_dump(), author_id=current_user.id)
@@ -64,7 +69,7 @@ def update_post(post_id: int, data: PostUpdate, db: SessionDep, current_user: Cu
 def delete_post(post_id: int, db: SessionDep, current_user: CurrentUser):
     post = get_post_or_404(db, post_id)
     require(post.author_id == current_user.id or is_admin(current_user))
-    db.delete(post)  # ¿qué pasa con los likes de este post? (mira el TODO 1 y el TODO 8)
+    db.delete(post)  # los likes del post se borran solos por ondelete="CASCADE"
     db.commit()
 
 
@@ -78,13 +83,15 @@ def like_post(post_id: int, db: SessionDep, current_user: CurrentUser):
         db.commit()
     return get_post_with_likes_or_404(db, post_id)
 
+
 @router.delete("/{post_id}/like", response_model=PostWithLikes)
 def unlike_post(post_id: int, db: SessionDep, current_user: CurrentUser):
-    # TODO 4: quitar like. Misma idea, al revés, y también idempotente.
-    #   a) get_post_or_404   b) like = db.get(Like, (current_user.id, post_id))
-    #   c) si like existe: db.delete(like) y db.commit()
-    #   d) return get_post_with_likes_or_404(db, post_id)
-    raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "TODO 4: quitar like")
+    get_post_or_404(db, post_id)
+    like = db.get(Like, (current_user.id, post_id))
+    if like is not None:
+        db.delete(like)
+        db.commit()
+    return get_post_with_likes_or_404(db, post_id)
 
 
 @router.get("/{post_id}/likes", response_model=list[UserPublic])
@@ -92,14 +99,9 @@ def read_post_likes(
     post_id: int, db: SessionDep, offset: int = 0, limit: Annotated[int, Query(le=100)] = 20
 ):
     """¿Quiénes le dieron like a este post? (los más recientes primero)"""
-    # TODO 5: devuelve los USUARIOS que dieron like (no los likes). Es un JOIN:
-    #   get_post_or_404(db, post_id)
-    #   stmt = (
-    #       select(User)
-    #       .join(Like, col(Like.user_id) == col(User.id))
-    #       .where(Like.post_id == post_id)
-    #       .order_by(col(Like.created_at).desc())
-    #       .offset(offset).limit(limit)
-    #   )
-    #   return db.exec(stmt).all()
-    raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "TODO 5: quiénes dieron like")
+    get_post_or_404(db, post_id)
+    stmt = (
+        select(User)
+        .join(Like, col(Like.user_id) == col(User.id))
+        .where(Like.post_id == post_id)
+        .order_by(col(Like.created_at).desc())
