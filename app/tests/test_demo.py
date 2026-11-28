@@ -95,4 +95,3 @@ def test_cannot_follow_yourself(client, engine):
     assert client.put(f"/users/{alice_id}/follow", headers=alice).status_code == 400
 
     # ...y aunque alguien se saltee la API, la base de datos también lo rechaza
-    with
