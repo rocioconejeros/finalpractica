@@ -1,9 +1,9 @@
-"""TODO 7: ejecuta  pytest -q  ahora (verás rojo) y otra vez al terminar los TODO 1-6 (verde).
-TODO 8: al final de este archivo hay un test para que lo escribas tú."""
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, SQLModel, create_engine
 
 from database import get_session
 from main import app
@@ -11,7 +11,7 @@ from main import app
 
 @pytest.fixture()
 def engine():
-    # Base de datos en memoria: cada test empieza de cero y no toca clase3.db
+    # Base de datos en memoria: cada test empieza de cero y no toca clase4.db
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -30,6 +30,19 @@ def client(engine):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture()
+def sql_log(engine):
+    """Lista con cada sentencia SQL que se ejecuta: sirve para contar consultas."""
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    yield statements
+    event.remove(engine, "before_cursor_execute", record)
+
+
 def register_and_login(client, username: str) -> dict:
     body = {"username": username, "password": "supersecreta123"}
     assert client.post("/auth/register", json=body).status_code == 201
@@ -38,113 +51,47 @@ def register_and_login(client, username: str) -> dict:
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
+def user_id(client, headers) -> int:
+    return client.get("/auth/me", headers=headers).json()["id"]
+
+
 def new_post(client, headers, title="Hola") -> int:
     r = client.post("/posts", json={"title": title, "content": "contenido"}, headers=headers)
     assert r.status_code == 201
     return r.json()["id"]
 
 
-# ── Regresión: lo de la clase 2 sigue funcionando ──────────────────────────────
-def test_401_without_token_and_403_for_non_author(client):
+# ── Regresión: clases 2 y 3 siguen funcionando ─────────────────────────────────
+def test_previous_classes_still_work(client):
     alice, bob = register_and_login(client, "alice"), register_and_login(client, "bob")
     post_id = new_post(client, alice)
 
     assert client.post("/posts", json={"title": "x", "content": "y"}).status_code == 401
-    assert client.patch(f"/posts/{post_id}", json={"title": "hack"}, headers=bob).status_code == 403
     assert client.delete(f"/posts/{post_id}", headers=bob).status_code == 403
-    assert client.delete(f"/posts/{post_id}", headers=alice).status_code == 204
+    assert client.put(f"/posts/{post_id}/like", headers=bob).json()["likes_count"] == 1
 
 
-# ── Likes ──────────────────────────────────────────────────────────────────────
-def test_post_without_likes_shows_zero(client):
-    # Si usaste un JOIN común en vez de LEFT JOIN, este post "desaparece" y el test falla.
-    alice = register_and_login(client, "alice")
-    post_id = new_post(client, alice)
-
-    assert client.get(f"/posts/{post_id}").json()["likes_count"] == 0
-    assert [p["likes_count"] for p in client.get("/posts").json()] == [0]
-
-
-def test_like_increments_count_in_list_and_detail(client):
+# ── Follows ────────────────────────────────────────────────────────────────────
+def test_follow_updates_both_counters_and_is_idempotent(client):
     alice, bob = register_and_login(client, "alice"), register_and_login(client, "bob")
-    liked, ignored = new_post(client, alice, "gustado"), new_post(client, alice, "ignorado")
+    alice_id, bob_id = user_id(client, alice), user_id(client, bob)
 
-    r = client.put(f"/posts/{liked}/like", headers=bob)
+    r = client.put(f"/users/{bob_id}/follow", headers=alice)  # alice sigue a bob
     assert r.status_code == 200
-    assert r.json()["likes_count"] == 1
+    assert (r.json()["followers_count"], r.json()["following_count"]) == (1, 0)  # bob
 
-    counts = {p["id"]: p["likes_count"] for p in client.get("/posts").json()}
-    assert counts == {liked: 1, ignored: 0}
-    assert client.get(f"/posts/{liked}").json()["likes_count"] == 1
+    assert client.put(f"/users/{bob_id}/follow", headers=alice).json()["followers_count"] == 1
 
-
-def test_like_is_idempotent(client):
-    alice, bob = register_and_login(client, "alice"), register_and_login(client, "bob")
-    post_id = new_post(client, alice)
-
-    assert client.put(f"/posts/{post_id}/like", headers=bob).status_code == 200
-    r = client.put(f"/posts/{post_id}/like", headers=bob)  # segunda vez: no rompe ni duplica
-    assert r.status_code == 200
-    assert r.json()["likes_count"] == 1
+    alice_profile = client.get(f"/users/{alice_id}").json()
+    assert (alice_profile["followers_count"], alice_profile["following_count"]) == (0, 1)
 
 
-def test_many_users_like_the_same_post(client):
-    alice = register_and_login(client, "alice")
-    post_id = new_post(client, alice)
-    for name in ("bob", "carol", "dave"):
-        client.put(f"/posts/{post_id}/like", headers=register_and_login(client, name))
-
-    assert client.get(f"/posts/{post_id}").json()["likes_count"] == 3
-    likers = client.get(f"/posts/{post_id}/likes").json()
-    assert sorted(u["username"] for u in likers) == ["bob", "carol", "dave"]
-    assert all("hashed_password" not in u for u in likers)
-
-
-def test_unlike_and_unlike_again(client):
-    alice, bob = register_and_login(client, "alice"), register_and_login(client, "bob")
-    post_id = new_post(client, alice)
-    client.put(f"/posts/{post_id}/like", headers=bob)
-
-    r = client.delete(f"/posts/{post_id}/like", headers=bob)
-    assert r.status_code == 200
-    assert r.json()["likes_count"] == 0
-    assert client.delete(f"/posts/{post_id}/like", headers=bob).status_code == 200  # idempotente
-
-
-def test_like_errors_401_and_404(client):
-    alice = register_and_login(client, "alice")
-    post_id = new_post(client, alice)
-
-    assert client.put(f"/posts/{post_id}/like").status_code == 401  # sin token
-    assert client.put("/posts/9999/like", headers=alice).status_code == 404
-    assert client.delete("/posts/9999/like", headers=alice).status_code == 404
-    assert client.get("/posts/9999/likes").status_code == 404
-
-
-def test_user_likes_endpoint(client):
-    alice, bob = register_and_login(client, "alice"), register_and_login(client, "bob")
-    p1, p2, _ = (new_post(client, alice, t) for t in ("uno", "dos", "tres"))
-    client.put(f"/posts/{p1}/like", headers=bob)
-    client.put(f"/posts/{p2}/like", headers=bob)
-    client.put(f"/posts/{p1}/like", headers=alice)  # el like de alice no cuenta para bob
-
-    bob_id = client.get("/auth/me", headers=bob).json()["id"]
-    liked = client.get(f"/users/{bob_id}/likes").json()
-    assert sorted(p["id"] for p in liked) == sorted([p1, p2])
-    assert client.get("/users/9999/likes").status_code == 404
-
-
-def test_deleting_a_post_deletes_its_likes(client, engine):
-    from models import Like
+def test_cannot_follow_yourself(client, engine):
+    from models import Follow
 
     alice = register_and_login(client, "alice")
-    bob = register_and_login(client, "bob")
-    post_id = new_post(client, alice)
+    alice_id = user_id(client, alice)
 
-    assert client.put(f"/posts/{post_id}/like", headers=bob).status_code == 200
-    with Session(engine) as db:
-        assert len(db.exec(select(Like)).all()) == 1
+    assert client.put(f"/users/{alice_id}/follow", headers=alice).status_code == 400
 
-    assert client.delete(f"/posts/{post_id}", headers=alice).status_code == 204
-    with Session(engine) as db:
-        assert db.exec(select(Like)).all() == []
+    # ...y aunque alguien se saltee la API, la base de datos también lo rechaza
