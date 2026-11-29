@@ -5,7 +5,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
-engine = create_engine("sqlite:///./clase2.db", connect_args={"check_same_thread": False})
+engine = create_engine("sqlite:///./app.db", connect_args={"check_same_thread": False})
 
 
 @event.listens_for(Engine, "connect")

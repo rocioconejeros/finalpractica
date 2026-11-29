@@ -1,4 +1,4 @@
-"""Punto de entrada.   Ejecutar:  uv run fastapi dev clase4/esqueleto/main.py   →   /docs"""
+"""Punto de entrada.   Ejecutar:  uv run fastapi dev app/main.py   →   /docs"""
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -13,7 +13,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Clase 4", lifespan=lifespan)
+app = FastAPI(title="Red social minimalista", lifespan=lifespan)
 
 app.include_router(auth.router)
 app.include_router(users.router)
