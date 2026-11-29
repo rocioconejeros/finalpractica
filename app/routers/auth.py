@@ -31,7 +31,6 @@ def register(data: UserCreate, db: SessionDep):
     return user
 
 
-
 @router.post("/login", response_model=Token)
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: SessionDep):
     # TODO 3: iniciar sesión (el formulario trae form.username y form.password)
