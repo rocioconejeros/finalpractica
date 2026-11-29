@@ -44,7 +44,7 @@ def read_post(post_id: int, db: SessionDep):
     return get_post_with_likes_or_404(db, post_id)
 
 
-# ═══════════════ CRUD de la clase 2 ═══════════════
+# ═══════════════ CRUD de post ═══════════════
 @router.post("", response_model=PostPublic, status_code=201)
 def create_post(data: PostCreate, db: SessionDep, current_user: CurrentUser):
     post = Post(**data.model_dump(), author_id=current_user.id)
